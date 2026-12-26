@@ -295,3 +295,10 @@ the real-provider consent path works. Include one.
   provider alongside GitHub. Say so in `DESIGN.md`.
 - Your fork is public. Real client secrets stay in your local env files and
   repository Action secrets, never in a commit.
+
+## Implementation Documentation
+
+- [Architecture and design](DESIGN.md)
+- [Deployment and testing runbook](RUNBOOK.md)
+- [Performance report](perf/report.md)
+- [GitHub OAuth verification](docs/github-oauth-proof.md)
