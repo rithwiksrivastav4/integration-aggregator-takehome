@@ -1,0 +1,31 @@
+global:
+  tlsDisable: true
+
+injector:
+  enabled: false
+
+server:
+  image:
+    registry: docker.io
+    repository: library/integration-openbao
+    tag: "2.7.4-oauthapp-3.4.3"
+    pullPolicy: Never
+
+  dev:
+    enabled: true
+
+  extraArgs: "-dev-plugin-dir=/opt/openbao/plugins -dev-no-store-token"
+
+  dataStorage:
+    enabled: false
+
+  resources:
+    requests:
+      cpu: "100m"
+      memory: "128Mi"
+    limits:
+      cpu: "500m"
+      memory: "512Mi"
+
+ui:
+  enabled: false

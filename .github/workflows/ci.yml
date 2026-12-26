@@ -1,0 +1,144 @@
+name: Integration Aggregator CI/CD
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-test-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Configure Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Configure Helm 3
+        run: |
+          curl -fsSL \
+            https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 \
+            -o "$RUNNER_TEMP/get-helm.sh"
+
+          bash "$RUNNER_TEMP/get-helm.sh" --version v3.22.2
+
+      - name: Verify tools
+        run: |
+          docker --version
+          minikube version
+          kubectl version --client
+          helm version
+          python3 --version
+          make --version
+
+      - name: Run unit tests
+        run: make test
+
+      - name: Validate Helm chart
+        run: make lint
+
+      - name: Deploy infrastructure
+        run: make up
+
+      - name: Verify idempotency
+        run: |
+          kubectl get pods -n integration -o json |
+            jq -r '.items[] | [.metadata.name,.metadata.uid] | @tsv' |
+            sort > /tmp/pods-before
+
+          helm list -n integration -o json |
+            jq -r '.[] | [.name,.revision] | @tsv' |
+            sort > /tmp/helm-before
+
+          make up
+
+          kubectl get pods -n integration -o json |
+            jq -r '.items[] | [.metadata.name,.metadata.uid] | @tsv' |
+            sort > /tmp/pods-after
+
+          helm list -n integration -o json |
+            jq -r '.[] | [.name,.revision] | @tsv' |
+            sort > /tmp/helm-after
+
+          diff /tmp/pods-before /tmp/pods-after
+          diff /tmp/helm-before /tmp/helm-after
+
+          echo "IDEMPOTENCY TEST PASSED"
+
+      - name: Run OAuth smoke test
+        run: make smoke
+
+      - name: Run performance test
+        run: |
+          rm -f perf/report.md
+          make perf
+
+      - name: Upload performance report
+        uses: actions/upload-artifact@v7
+        with:
+          name: performance-report
+          path: perf/report.md
+          if-no-files-found: error
+
+      - name: Publish Docker image and Helm chart
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+          CHART_VERSION="1.0.0-ci.${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
+
+          printf '%s' "$GHCR_TOKEN" |
+            docker login ghcr.io \
+              -u "$GITHUB_ACTOR" \
+              --password-stdin
+
+          docker build \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            -t "$IMAGE:$GITHUB_SHA" .
+
+          docker push "$IMAGE:$GITHUB_SHA"
+
+          printf '%s' "$GHCR_TOKEN" |
+            helm registry login ghcr.io \
+              --username "$GITHUB_ACTOR" \
+              --password-stdin
+
+          mkdir -p "$RUNNER_TEMP/chart"
+          cp -a charts/integration-aggregator/. "$RUNNER_TEMP/chart/"
+
+          sed -i \
+            -e "s|^  repository:.*|  repository: $IMAGE|" \
+            -e "s|^  tag:.*|  tag: \"$GITHUB_SHA\"|" \
+            -e "s|^  pullPolicy:.*|  pullPolicy: IfNotPresent|" \
+            "$RUNNER_TEMP/chart/values.yaml"
+
+          mkdir -p "$RUNNER_TEMP/packages"
+
+          helm package "$RUNNER_TEMP/chart" \
+            --version "$CHART_VERSION" \
+            --app-version "$GITHUB_SHA" \
+            --destination "$RUNNER_TEMP/packages"
+
+          helm push \
+            "$RUNNER_TEMP/packages/integration-aggregator-$CHART_VERSION.tgz" \
+            "oci://ghcr.io/${GITHUB_REPOSITORY,,}/charts"
+
+      - name: Deployment status
+        if: always()
+        run: |
+          kubectl get pods -n integration || true
+          helm list -n integration || true
+
+      - name: Cleanup
+        if: always()
+        run: make down

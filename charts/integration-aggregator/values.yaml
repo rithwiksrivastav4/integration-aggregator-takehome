@@ -1,0 +1,27 @@
+replicaCount: 1
+
+image:
+  repository: docker.io/library/integration-aggregator
+  tag: "1.0.1"
+  pullPolicy: Never
+
+service:
+  port: 8000
+  type: ClusterIP
+
+openbao:
+  address: http://openbao:8200
+
+redirectUrl: http://localhost:8000/callback
+
+oidcIssuerUrl: ""
+
+existingSecret: aggregator-runtime
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
